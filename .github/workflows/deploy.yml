@@ -1,39 +1,56 @@
-name: Build and push image
+name: Deploy D2 to the game box
 
-# K8S-CD-01: pushes the dw2_server image via Cloud Build, auth via Workload Identity (no stored
-# key) -- see EMILY/gitops/CI_SETUP.md for the one-time GCP setup this depends on and the two
-# repo/org Variables this workflow needs. The in-cluster gitops-autodeploy CronJob (EMILY/gitops/)
-# notices the new tag on its own next poll and redeploys -- this workflow does not need to talk
-# to EMILY at all.
+# DEADWEIGHT_2 (D2) auto-deploy on the Vultr infra (GCP gone 2026-11-26): d2-server + d2-bots on play.okemily.com.
+# Every push to main builds on GitHub's runner and streams a release tarball over SSH to the box. The deploy key
+# (secret DEPLOY_SSH_KEY) is bound to a forced command, so all it can do is hand the receiver this one game's
+# files; the receiver installs them, restarts the units, health-checks and rolls back on failure
+# (WOTAN/ops/deploy/game-receive.sh; one-time wiring: WOTAN/ops/deploy/setup.sh and README.md).
 on:
   push:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch: {}
 
-# Scoped per-workflow-file -- see SHANKPIT's/IDUNA's own deploy.yml comment for the real,
-# found-live bug (2026-08-25) a shared group key across sibling workflows causes.
 concurrency:
-  group: deadweight2-deploy-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-deploy
+  cancel-in-progress: false
 
 permissions:
   contents: read
-  id-token: write
+
+env:
+  DEPLOY_HOST: ${{ vars.DEPLOY_HOST || 'play.okemily.com' }}
+  # Pinned host key; if the box is rebuilt update it here or set the DEPLOY_KNOWN_HOSTS repo variable.
+  DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS || 'play.okemily.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGVVKN0aWONQE1pLdY1ij8GWMqS17Q2lZu9GdzvNE7y4' }}
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  deploy:
+    runs-on: ubuntu-24.04   # the box is Ubuntu 24.04 (dynamic glibc build, as ops/docker/dw2.Dockerfile)
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: Auth to GCP (Workload Identity, no stored key)
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER || 'projects/532442865445/locations/global/workloadIdentityPools/github/providers/github' }}
-          service_account: ${{ vars.GCP_CI_SERVICE_ACCOUNT || 'github-ci@project-d24a71e9-2daf-4b2d-917.iam.gserviceaccount.com' }}
+      - name: Build dw2_server + dw2_bot (-Werror, same flags as ops/docker/dw2.Dockerfile)
+        run: |
+          set -euo pipefail
+          rel="$RUNNER_TEMP/rel"; mkdir -p "$rel/bin"
+          gcc -std=c99 -Wall -Wextra -Werror -Icore -Iapps/server -DPARENA_NO_GRAPHICS -DDW2_VERSION="\"$(git rev-parse --short HEAD)\"" -O2 \
+              core/items.c core/combat.c core/round.c core/protocol.c core/http.c core/iduna.c \
+              core/cannon.c core/parena_runtime.c cannon/cannon_decision_gen.c \
+              apps/server/main.c -o "$rel/bin/dw2_server" -lpthread -lm
+          gcc -std=c99 -Wall -Wextra -Werror -Icore -O2 apps/bot/main.c core/protocol.c -o "$rel/bin/dw2_bot" -lm
+          git rev-parse HEAD > "$rel/REVISION"
+          tar -czf "$RUNNER_TEMP/release.tgz" -C "$rel" .
+          ls -l "$RUNNER_TEMP/release.tgz"
 
-      - uses: google-github-actions/setup-gcloud@v2
-
-      - name: Build + push
-        run: scripts/build-image.sh "$(git rev-parse --short HEAD)"
+      - name: Ship to the game box
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_KEY" ]; then echo "::error::DEPLOY_SSH_KEY secret is not set -- see WOTAN/ops/deploy/README.md"; exit 1; fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -T -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 \
+              "root@$DEPLOY_HOST" < "$RUNNER_TEMP/release.tgz"
