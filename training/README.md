@@ -47,7 +47,7 @@ cd training
 python3 -m unittest discover -p "test_*.py"                    # stdlib only (numpy/gymnasium optional)
 python3 d2_train.py --dry-run --generations 2 --episodes 10    # random policy, real servers, league + registry wiring
 pip install sb3-contrib                                        # MaskablePPO (pulls torch + gymnasium)
-IDUNA_AGENT_SECRET=... python3 -u d2_train.py --generations 100 --timesteps 4096 --save-freq 5 \
+python3 -u d2_train.py --generations 100 --timesteps 4096 --save-freq 5 \
     --registry-url https://okemily.com --resume-from-registry --source-location <where>
 ```
 
@@ -55,30 +55,10 @@ A role's checkpoint (`.zip`, about 3.3 MB) goes to `POST /api/v1/game-checkpoint
 (`GET /api/v1/game-checkpoints/d2`, `/<id>/download`) are public. `--resume-from-registry` warm-starts each role from its newest
 checkpoint there.
 
-## The D2-RL agent
-
-Uploads need the `D2-RL` agent (IDUNA `config/agents.json`, migration `202611290001_d2_rl_checkpoints.sql`) and its
-`d2.checkpoints.write` grant. The IDUNA image does not run `cmd/bootstrap`, so an agent added in `agents.json` gets neither a credential
-nor its grants by itself. Mint both through the Back Office, either at `/admin/agents` in a browser or over HTTP as the HOUSE
-admin agent:
-
-```bash
-B=https://iam.okemily.com; ID=00000003-0000-4000-8000-000000000020; J=$(mktemp)
-curl -s -c $J -b $J --data-urlencode agent_name=HOUSE --data-urlencode "agent_secret=$HOUSE_SECRET" $B/admin/login -o /dev/null
-curl -s -c $J -b $J --data-urlencode permission_name=d2.checkpoints.write --data-urlencode verb=grant $B/admin/agents/$ID/permissions -o /dev/null
-umask 077; curl -s -c $J -b $J -X POST $B/admin/agents/$ID/secret | grep -o '<pre[^>]*>[0-9a-f]*</pre>' | sed 's/<[^>]*>//g' > d2-rl.secret
-rm -f $J
-```
-
-The minted value is shown once (IDUNA also writes it into the pod's own agent list, so "Reveal secret" works afterwards). Write it
-straight into a mode-600 file. It never belongs in a terminal, a log or the repo. Minting again rotates it and drops the old one.
-
 ## Gaps the first live run found (2026-11-29)
 
 - **No d2 registry.** IDUNA's `d2` game had no `CheckpointsWritePerm` / `CheckpointBlobDir`, so uploads could not work. Fixed in
   IDUNA `7bce601` (`d2.checkpoints.write`, `./var/d2-checkpoints`, the `D2-RL` agent).
-- **Agents are never provisioned on deploy.** `agents.json` grants and credentials only happen through `cmd/bootstrap`, which the
-  Vultr image does not ship. Every new M2M agent needs the manual mint above.
 - **Cloudflare blocks Python's default User-Agent.** `urllib`'s default `Python-urllib/x.y` gets 403 at okemily.com, so
   DEADWEIGHT's registry client could never have reached IDUNA from a script. `rl_registry.py` now sends its own User-Agent.
   `DEADWEIGHT/training/rl_registry.py` still has the bug.
