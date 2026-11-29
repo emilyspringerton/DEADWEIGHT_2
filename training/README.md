@@ -1,0 +1,89 @@
+# D2 training league
+
+DEADWEIGHT's training pipeline (`DEADWEIGHT/training`), carried over to D2's one real decision: **packing the ship**. A policy is a
+packer. One step is one PLACE (item x anchor row x anchor col x rotation) or READY. After READY the fight plays itself on the server.
+
+| File | What |
+|---|---|
+| `../core/policy_features.{h,c}` | the hand-written features (303) and the legal-action mask (3457), in C on the real combat core |
+| `d2_native.c` / `d2_native.py` | `build/libdw2.so` + its ctypes binding: a local mirror ship, features, mask, the bot pool's 24 ships, an offline duel |
+| `d2_wire.py` | the `core/protocol.h` codec |
+| `d2_env.py` | gymnasium env: a real TCP client of `dw2_server --fast-forward`, so a trained policy is a drop-in bot |
+| `d2_train.py` | 3-role PFSP league (MAIN / MAIN_EXPLOITER / LEAGUE_EXPLOITER), MaskablePPO, one fast-forward server per role, `--dry-run` |
+| `rl_league.py` | copied unchanged from DEADWEIGHT (PFSP, Elo, snapshots) |
+| `rl_registry.py` | IDUNA checkpoint registry client, `GAME="d2"`, agent `D2-RL`; `LocalRegistry` when no IDUNA is given |
+
+## The features
+
+The features are hand-written, not learned, and computed by the C core itself, so there is no Python port of the rules to drift out
+of parity:
+
+- **Global (16)**
+  - credits and tons left, free cells, part count
+  - dodge chance, weapon count
+  - the share of weapons that actually fire
+  - three **probe fights** run on copies of the ship: hull taken off an empty ship in 30 s, how soon the first shot lands, and a
+    full match against a reference ship (the first heuristic build) giving its own hull at the end and the result
+  - heat, Back-EMF burn, Titanium-boosted weapons, structure, and the reference flag
+- **Roles (17):** how many cells of each part role the ship carries.
+- **Lanes (6 x 9):** per lane:
+  - lasers, rails and cannons
+  - lasers with a clear lane
+  - how many laser, rail and cannon shots it takes to open the lane
+  - cells and HP
+- **Cells (36 x 6):** per cell: occupied, its class (power, weapon, armor or support), and whether power reaches it in the probe fight.
+
+## The opponents
+
+The league's heuristic slot packs a ship from the bot pool: the 12 default ships plus the 12 heuristic builds from
+`tools/dw2_heuristic_builds.c`. Those builds are the baseline. Every generation, MAIN packs a ship offline and is scored against
+both seats of all 12 heuristic builds and all 12 defaults; this is the `vs heuristic` line in the log.
+
+## Run
+
+```bash
+bash scripts/build.sh                                          # builds build/libdw2.so + build/dw2_server, runs these tests
+cd training
+python3 -m unittest discover -p "test_*.py"                    # stdlib only (numpy/gymnasium optional)
+python3 d2_train.py --dry-run --generations 2 --episodes 10    # random policy, real servers, league + registry wiring
+pip install sb3-contrib                                        # MaskablePPO (pulls torch + gymnasium)
+IDUNA_AGENT_SECRET=... python3 -u d2_train.py --generations 100 --timesteps 4096 --save-freq 5 \
+    --registry-url https://okemily.com --resume-from-registry --source-location <where>
+```
+
+A role's checkpoint (`.zip`, about 3.3 MB) goes to `POST /api/v1/game-checkpoints/d2` every `--save-freq` generations. Reads
+(`GET /api/v1/game-checkpoints/d2`, `/<id>/download`) are public. `--resume-from-registry` warm-starts each role from its newest
+checkpoint there.
+
+## The D2-RL agent
+
+Uploads need the `D2-RL` agent (IDUNA `config/agents.json`, migration `202611290001_d2_rl_checkpoints.sql`) and its
+`d2.checkpoints.write` grant. The IDUNA image does not run `cmd/bootstrap`, so an agent added in `agents.json` gets neither a credential
+nor its grants by itself. Mint both through the Back Office, either at `/admin/agents` in a browser or over HTTP as the HOUSE
+admin agent:
+
+```bash
+B=https://iam.okemily.com; ID=00000003-0000-4000-8000-000000000020; J=$(mktemp)
+curl -s -c $J -b $J --data-urlencode agent_name=HOUSE --data-urlencode "agent_secret=$HOUSE_SECRET" $B/admin/login -o /dev/null
+curl -s -c $J -b $J --data-urlencode permission_name=d2.checkpoints.write --data-urlencode verb=grant $B/admin/agents/$ID/permissions -o /dev/null
+umask 077; curl -s -c $J -b $J -X POST $B/admin/agents/$ID/secret | grep -o '<pre[^>]*>[0-9a-f]*</pre>' | sed 's/<[^>]*>//g' > d2-rl.secret
+rm -f $J
+```
+
+The minted value is shown once (IDUNA also writes it into the pod's own agent list, so "Reveal secret" works afterwards). Write it
+straight into a mode-600 file. It never belongs in a terminal, a log or the repo. Minting again rotates it and drops the old one.
+
+## Gaps the first live run found (2026-11-29)
+
+- **No d2 registry.** IDUNA's `d2` game had no `CheckpointsWritePerm` / `CheckpointBlobDir`, so uploads could not work. Fixed in
+  IDUNA `7bce601` (`d2.checkpoints.write`, `./var/d2-checkpoints`, the `D2-RL` agent).
+- **Agents are never provisioned on deploy.** `agents.json` grants and credentials only happen through `cmd/bootstrap`, which the
+  Vultr image does not ship. Every new M2M agent needs the manual mint above.
+- **Cloudflare blocks Python's default User-Agent.** `urllib`'s default `Python-urllib/x.y` gets 403 at okemily.com, so
+  DEADWEIGHT's registry client could never have reached IDUNA from a script. `rl_registry.py` now sends its own User-Agent.
+  `DEADWEIGHT/training/rl_registry.py` still has the bug.
+- **DEADWEIGHT's registry is empty.** Its README says six smoke checkpoints were pushed in September, but
+  `GET /api/v1/game-checkpoints/deadweight` returns `[]` on the current box. The registry data did not survive the move to Vultr.
+- **The runway to a live bot.** The C bot does not run a learned policy yet. The next step is DEADWEIGHT's next step: export MAIN's MLP to
+  a C-runnable weights blob (BPMW, `bot_brain` precedent) fed by `dw2_features`. The features already live in `core/`, so the bot
+  computes exactly what the policy was trained on.

@@ -190,6 +190,11 @@ gcc $CFLAGS_BASE -g -fsanitize=address,undefined -fno-sanitize-recover=all \
     -o build/dw2_cannon_demo
 ./build/dw2_cannon_demo
 
+echo "== D2: training pipeline -- libdw2.so (hand-written policy features) + league/env tests against the real server =="
+gcc $CFLAGS_BASE -O2 -shared -fPIC core/items.c core/combat.c core/round.c core/policy_features.c training/d2_native.c $CANNON_SRC \
+    -o build/libdw2.so -lm
+(cd training && python3 -m unittest discover -p "test_*.py")
+
 if [[ "$ARGS" == *" --windows "* ]]; then
   echo "== D2: Windows cross-build (mingw) -- dw2_client.exe =="
   SDLW="${SDL2_MINGW:-./sdl2_mingw}"
