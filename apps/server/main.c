@@ -315,7 +315,7 @@ static void run_tick(int mi) {
     /* Round structure (EMILY/BACKLOG.md SECTION 548, core/round.h): a fixed DW2_ROUND_TICKS-tick
      * burst ends in a round-break, unless the match timeout is already reached -- no point opening
      * a mini-game combat is about to end regardless of its outcome. */
-    if (mt->elapsed_ticks % DW2_ROUND_TICKS == 0 && mt->elapsed_ticks < DW2_MATCH_TIMEOUT_TICKS) {
+    if (DW2_ROUND_BREAKS && mt->elapsed_ticks % DW2_ROUND_TICKS == 0 && mt->elapsed_ticks < DW2_MATCH_TIMEOUT_TICKS) {
         begin_round_break(mi);
         return;
     }

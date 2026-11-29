@@ -86,8 +86,13 @@ echo "== D2: round-break mini-game -- comeback smoke test (ASan+UBSan) =="
 #   ticks 26, 27   3.5 each             B 2
 #   tick 28        3.5                  B dead
 # -> A wins on hull at tick 28, one tick earlier than the untouched baseline (tick 29).
+# The duel is off in the shipped server (DW2_ROUND_BREAKS 0, core/round.h); this test builds its own
+# server with it switched back on so the mini-game code stays covered.
+gcc $CFLAGS_BASE -g -fsanitize=address,undefined -fno-sanitize-recover=all -Iapps/server -DDW2_ROUND_BREAKS=1 \
+    core/items.c core/combat.c core/round.c core/protocol.c core/http.c core/iduna.c apps/server/main.c $CANNON_SRC \
+    -o build/dw2_server_rb -lpthread -lm
 DW2_TEST_PORT3=17802
-./build/dw2_server --port "$DW2_TEST_PORT3" --human-wait-ms 0 --no-auth --fast-forward --pack-ms 3000 --tick-ms 20 --verbose \
+./build/dw2_server_rb --port "$DW2_TEST_PORT3" --human-wait-ms 0 --no-auth --fast-forward --pack-ms 3000 --tick-ms 20 --verbose \
     > build/dw2_server_round_smoketest.log 2>&1 &
 DW2_SRV3_PID=$!
 trap 'kill "$DW2_SRV3_PID" 2>/dev/null || true' EXIT

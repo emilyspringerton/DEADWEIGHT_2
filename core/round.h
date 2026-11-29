@@ -36,6 +36,9 @@
 #include "combat.h"
 #include <stdint.h>
 
+#ifndef DW2_ROUND_BREAKS
+#define DW2_ROUND_BREAKS           0     /* 0: the timing duel is off, combat runs straight through */
+#endif
 #define DW2_ROUND_TICKS            5     /* ticks per combat round before a round-break */
 #define DW2_ROUND_TARGET_MIN_MS    300
 #define DW2_ROUND_TARGET_MS_SPAN   601   /* target_ms uniformly in [300, 900] */
