@@ -20,6 +20,7 @@
 #include "../../core/protocol.h"
 #include "../../core/round.h"
 #include "loadouts.h"
+#include "heuristic_loadouts.h"
 
 #define MAX_BOTS 32
 enum { B_DOWN = 0, B_HELLO, B_QUEUED, B_PACK, B_COMBAT, B_OFF };
@@ -92,8 +93,15 @@ static void queue_up(Bot *b) {
     Dw2WireMsg q; memset(&q, 0, sizeof q); q.type = DW2_C_QUEUE; send_msg(b, &q);
 }
 
+/* the pool: the default ships, then the stronger heuristic builds (heuristic_loadouts.h, the ML baseline) */
+#define DW2_BOT_POOL_COUNT (DW2_BOT_LOADOUT_COUNT + DW2_BOT_HEURISTIC_COUNT)
+static const Dw2BotLoadout *pool_ship(unsigned k) {
+    k %= DW2_BOT_POOL_COUNT;
+    return k < DW2_BOT_LOADOUT_COUNT ? &dw2_bot_loadouts[k] : &dw2_bot_heuristic_loadouts[k - DW2_BOT_LOADOUT_COUNT];
+}
+
 static void pack_ship(Bot *b) {
-    const Dw2BotLoadout *lo = &dw2_bot_loadouts[(b->seed >> 3) % DW2_BOT_LOADOUT_COUNT];
+    const Dw2BotLoadout *lo = pool_ship(b->seed >> 3);
     for (int i = 0; i < lo->n; i++) {
         Dw2WireMsg m; memset(&m, 0, sizeof m); m.type = DW2_C_PLACE;
         m.u.place.item_id = (uint8_t)lo->op[i].item; m.u.place.anchor_row = (uint8_t)lo->op[i].row;
@@ -113,7 +121,7 @@ static void on_msg(Bot *b, const Dw2WireMsg *m, uint64_t now) {
         /* a bot looks at its ship for a moment, like a person; it never runs the pack clock down */
         b->ready_at = now + 1500 + (uint64_t)bi(b, 4000); b->ready_pending = 1;
         vlog(b, "match %u vs %s (%s), loadout %u", m->u.match_found.match_id, m->u.match_found.opp_name,
-             m->u.match_found.opp_kind == DW2_KIND_BOT ? "bot" : "human", (b->seed >> 3) % DW2_BOT_LOADOUT_COUNT);
+             m->u.match_found.opp_kind == DW2_KIND_BOT ? "bot" : "human", (b->seed >> 3) % DW2_BOT_POOL_COUNT);
         break;
     case DW2_S_COMBAT_START:
         b->state = B_COMBAT; b->ready_pending = 0;

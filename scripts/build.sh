@@ -167,8 +167,8 @@ sleep 1
 kill "$DW2_BOT_PID" "$DW2_SRV4_PID" 2>/dev/null || true; trap - EXIT
 grep -q "^MATCH_FOUND .* opp=.* Bot pack_ms" build/dw2_human_vs_bot.log || { echo "bot smoke test FAILED: the human was not paired with a bot, see build/dw2_human_vs_bot.log"; cat build/dw2_human_vs_bot.log; exit 1; }
 grep -q "^MATCH_END" build/dw2_human_vs_bot.log || { echo "bot smoke test FAILED: no MATCH_END, see build/dw2_human_vs_bot.log"; cat build/dw2_human_vs_bot.log; exit 1; }
-grep -q "round [0-9]*: \(overcharge\|brace\)" build/dw2_bot.log || { echo "bot smoke test FAILED: the bot never played a round break"; cat build/dw2_bot.log; exit 1; }
-echo "dw2_bot smoke test: a human was paired with a bot and the match resolved; the bot played its round breaks"
+grep -q "round [0-9]*: \(overcharge\|brace\)" build/dw2_bot.log && { echo "bot smoke test FAILED: a round break opened, but the duel is off (DW2_ROUND_BREAKS 0)"; cat build/dw2_bot.log; exit 1; }
+echo "dw2_bot smoke test: a human was paired with a bot and the match resolved straight through, no round breaks"
 
 echo "== D2: cannon programming -- HOLD branch, live dw2_ship_tick integration (ASan+UBSan) =="
 # Standalone from test_core_loop: only one compiled LO decision program can be linked into a given
