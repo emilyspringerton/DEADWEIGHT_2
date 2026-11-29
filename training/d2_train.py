@@ -26,6 +26,7 @@ import threading
 import time
 
 import d2_env
+import d2_export
 import d2_native as N
 import d2_wire as W
 from rl_league import (ALL_ROLES, register_generation_snapshot, HEURISTIC_ID, LeagueManager, LeagueRole, sample_for_league_exploiter,
@@ -255,18 +256,19 @@ def main(argv=None):
             history.append({"gen": gen, "vs_heuristic": h, "vs_default": d, "parts": len(ship.parts), "cost": ship.cost, "weight": ship.weight})
             print(f"gen {gen} MAIN packs {len(ship.parts)} parts {ship.cost} cr {ship.weight} t: vs heuristic {h:.2f}, vs default {d:.2f}", flush=True)
             if (gen - start_gen + 1) % a.save_freq == 0:
-                paths = {}
+                paths, weights = {}, {}
                 for role in ALL_ROLES:
                     p = os.path.join(ckpt_dir, f"{role.value}_g{gen}." + ("json" if a.dry_run else "zip"))
                     if a.dry_run:
                         with open(p, "w") as f: json.dump({"dry_run": True, "role": role.value, "generation": gen}, f)
                     else:
                         models[role].save(p)
+                        weights[role] = p[:-4] + ".bin"; d2_export.export_weights(models[role], weights[role])
                     paths[role] = p
                 members = register_generation_snapshot(league, gen, paths, reset_roles=reset_roles)
                 for role, m in members.items():
                     try:
-                        registry.push(role.value, gen, league.get_elo(m.id), a.source_location, paths[role])
+                        registry.push(role.value, gen, league.get_elo(m.id), a.source_location, paths[role], weights.get(role))
                     except Exception as e:  # never lose a training run to a registry hiccup: the checkpoint is safe on disk
                         print(f"gen {gen}: registry push FAILED for {role.value} ({e}); checkpoint kept at {paths[role]}", flush=True)
                 print(f"gen {gen}: registered snapshot ({', '.join(f'{r.value}={league.get_elo(m.id):.0f}' for r, m in members.items())})", flush=True)

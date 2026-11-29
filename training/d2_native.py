@@ -14,7 +14,8 @@ import os
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PATH = os.environ.get("D2_NATIVE_LIB", os.path.join(_HERE, "..", "build", "libdw2.so"))
 L = ctypes.CDLL(_PATH)
-for fn in ("d2n_place", "d2n_mask", "d2n_duel", "d2n_pool_n", "d2n_cost", "d2n_weight"):
+L.d2n_policy_pack.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p]
+for fn in ("d2n_place", "d2n_policy_pack", "d2n_ship_parts", "d2n_mask", "d2n_duel", "d2n_pool_n", "d2n_cost", "d2n_weight"):
     getattr(L, fn).restype = ctypes.c_int
 
 SHIP_SIZE = L.d2n_ship_size()
@@ -68,6 +69,23 @@ def pool_ship(k):
     out = []
     for i in range(L.d2n_pool_n(k)):
         L.d2n_pool_op(k, i, o); out.append(tuple(o))
+    return out
+
+
+def policy_pack(blob):
+    """packs a ship with a BPMW policy blob in C (core/policy_net.h), as a live bot would"""
+    s = Ship()
+    n = L.d2n_policy_pack(blob, len(blob), s.buf)
+    if n < 0: raise ValueError("bad policy blob")
+    s.parts = _parts(s)
+    return s
+
+
+def _parts(s):
+    o = (ctypes.c_int * 4)()
+    out = []
+    for i in range(L.d2n_ship_parts(s.buf)):
+        L.d2n_ship_part(s.buf, i, o); out.append(tuple(o))
     return out
 
 

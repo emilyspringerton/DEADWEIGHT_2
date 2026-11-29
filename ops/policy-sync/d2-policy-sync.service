@@ -1,0 +1,7 @@
+[Unit]
+Description=D2: fetch the NOCK-selected opponent checkpoint's weights for the live bots (/srv/games/d2/policy/active.bin)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/d2-policy-sync

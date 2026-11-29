@@ -38,7 +38,8 @@ jobs:
               core/items.c core/combat.c core/round.c core/protocol.c core/http.c core/iduna.c \
               core/cannon.c core/parena_runtime.c cannon/cannon_decision_gen.c \
               apps/server/main.c -o "$rel/bin/dw2_server" -lpthread -lm
-          gcc -std=c99 -Wall -Wextra -Werror -Icore -O2 apps/bot/main.c core/protocol.c -o "$rel/bin/dw2_bot" -lm
+          gcc -std=c99 -Wall -Wextra -Werror -Icore -DPARENA_NO_GRAPHICS -O2 \
+              apps/bot/main.c core/protocol.c core/items.c core/combat.c core/round.c core/policy_features.c core/policy_net.c core/cannon.c core/parena_runtime.c cannon/cannon_decision_gen.c -o "$rel/bin/dw2_bot" -lm
           git rev-parse HEAD > "$rel/REVISION"
           tar -czf "$RUNNER_TEMP/release.tgz" -C "$rel" .
           ls -l "$RUNNER_TEMP/release.tgz"

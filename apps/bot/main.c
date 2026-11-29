@@ -21,6 +21,9 @@
 #include "../../core/round.h"
 #include "loadouts.h"
 #include "heuristic_loadouts.h"
+#include "../../core/policy_net.h"
+#include <sys/stat.h>
+#include <time.h>
 
 #define MAX_BOTS 32
 enum { B_DOWN = 0, B_HELLO, B_QUEUED, B_PACK, B_COMBAT, B_OFF };
@@ -100,14 +103,50 @@ static const Dw2BotLoadout *pool_ship(unsigned k) {
     return k < DW2_BOT_LOADOUT_COUNT ? &dw2_bot_loadouts[k] : &dw2_bot_heuristic_loadouts[k - DW2_BOT_LOADOUT_COUNT];
 }
 
-static void pack_ship(Bot *b) {
-    const Dw2BotLoadout *lo = pool_ship(b->seed >> 3);
-    for (int i = 0; i < lo->n; i++) {
-        Dw2WireMsg m; memset(&m, 0, sizeof m); m.type = DW2_C_PLACE;
-        m.u.place.item_id = (uint8_t)lo->op[i].item; m.u.place.anchor_row = (uint8_t)lo->op[i].row;
-        m.u.place.anchor_col = (uint8_t)lo->op[i].col; m.u.place.rotation = (uint8_t)lo->op[i].rot;
-        send_msg(b, &m);
+/* --policy-file F: the learned packer selected in NOCK (D2 AI Opponents; ops/policy-sync fetches the active checkpoint's weights to F).
+ * Re-read whenever F changes, so selecting another checkpoint needs no restart. No file, or a bad one: the pool ships. */
+static const char *opt_policy = NULL;
+static Dw2PolicyNet policy_net; static int policy_ok = 0;
+static Dw2Ship policy_ship;
+static time_t policy_mtime = 0; static long policy_size = -1;
+
+static void policy_refresh(void) {
+    if (!opt_policy) return;
+    struct stat st;
+    if (stat(opt_policy, &st) != 0) {
+        if (policy_ok) { dw2_policy_free(&policy_net); policy_ok = 0; fprintf(stderr, "dw2_bot: policy %s gone, packing pool ships\n", opt_policy); }
+        policy_size = -1; return;
     }
+    if (st.st_mtime == policy_mtime && (long)st.st_size == policy_size) return;
+    policy_mtime = st.st_mtime; policy_size = (long)st.st_size;
+    if (policy_ok) { dw2_policy_free(&policy_net); policy_ok = 0; }
+    if (dw2_policy_load_file(&policy_net, opt_policy) != 0) { fprintf(stderr, "dw2_bot: policy %s unreadable, packing pool ships\n", opt_policy); return; }
+    Dw2Ship ref; dw2_ship_init(&ref);
+    const Dw2BotLoadout *r = &dw2_bot_heuristic_loadouts[0];   /* the reference probe ship the policy was trained with */
+    for (int i = 0; i < r->n; i++) dw2_ship_place(&ref, r->op[i].item, r->op[i].row, r->op[i].col, r->op[i].rot);
+    dw2_policy_pack(&policy_net, &ref, &policy_ship);
+    policy_ok = policy_ship.placement_n > 0;
+    fprintf(stderr, "dw2_bot: policy %s loaded: %d parts, %d credits, %d t%s\n", opt_policy, policy_ship.placement_n, policy_ship.cost,
+            policy_ship.weight, policy_ok ? "" : " (empty ship: packing pool ships)");
+}
+
+static void send_place(Bot *b, int item, int row, int col, int rot) {
+    Dw2WireMsg m; memset(&m, 0, sizeof m); m.type = DW2_C_PLACE;
+    m.u.place.item_id = (uint8_t)item; m.u.place.anchor_row = (uint8_t)row; m.u.place.anchor_col = (uint8_t)col; m.u.place.rotation = (uint8_t)rot;
+    send_msg(b, &m);
+}
+
+static void pack_ship(Bot *b) {
+    policy_refresh();
+    if (policy_ok) {
+        for (int i = 0; i < policy_ship.placement_n; i++) {
+            const Dw2Placement *p = &policy_ship.placements[i];
+            send_place(b, p->item_id, p->anchor_row, p->anchor_col, p->rotation);
+        }
+        return;
+    }
+    const Dw2BotLoadout *lo = pool_ship(b->seed >> 3);
+    for (int i = 0; i < lo->n; i++) send_place(b, lo->op[i].item, lo->op[i].row, lo->op[i].col, lo->op[i].rot);
 }
 
 static void on_msg(Bot *b, const Dw2WireMsg *m, uint64_t now) {
@@ -187,8 +226,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--max") && i + 1 < argc) opt_max = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--spare") && i + 1 < argc) opt_spare = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--skill") && i + 1 < argc) opt_skill = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--policy-file") && i + 1 < argc) opt_policy = argv[++i];
         else if (!strcmp(argv[i], "--verbose")) opt_verbose = 1;
-        else { fprintf(stderr, "usage: dw2_bot [--host H] [--port N] [--count N] [--min N] [--max N] [--spare N] [--skill MS] [--verbose]\n"); return 2; }
+        else { fprintf(stderr, "usage: dw2_bot [--host H] [--port N] [--count N] [--min N] [--max N] [--spare N] [--skill MS] [--policy-file F] [--verbose]\n"); return 2; }
     }
     if (opt_max == 0) opt_max = n_bots;
     if (opt_min == 0) opt_min = n_bots < opt_max ? n_bots : opt_max;

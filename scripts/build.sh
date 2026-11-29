@@ -148,7 +148,7 @@ echo "== D2: dw2_bot (the bot pool) + a human-vs-bot match over the real wire pr
 # oldest waiting bot). tools/dw2_loadout_search.c generated apps/bot/loadouts.h from the real combat core; the first run here
 # also re-checks that every committed loadout is legal against that core, so a rules change can't leave the bot a broken ship.
 gcc $CFLAGS_BASE -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-    apps/bot/main.c core/protocol.c -o build/dw2_bot
+    apps/bot/main.c core/protocol.c core/items.c core/combat.c core/round.c core/policy_features.c core/policy_net.c core/cannon.c core/parena_runtime.c cannon/cannon_decision_gen.c -o build/dw2_bot -lm
 gcc $CFLAGS_BASE -g -fsanitize=address,undefined -fno-sanitize-recover=all \
     tests/test_bot_loadouts.c core/items.c core/combat.c core/round.c $CANNON_SRC -o build/test_bot_loadouts
 ./build/test_bot_loadouts
@@ -169,6 +169,25 @@ grep -q "^MATCH_FOUND .* opp=.* Bot pack_ms" build/dw2_human_vs_bot.log || { ech
 grep -q "^MATCH_END" build/dw2_human_vs_bot.log || { echo "bot smoke test FAILED: no MATCH_END, see build/dw2_human_vs_bot.log"; cat build/dw2_human_vs_bot.log; exit 1; }
 grep -q "round [0-9]*: \(overcharge\|brace\)" build/dw2_bot.log && { echo "bot smoke test FAILED: a round break opened, but the duel is off (DW2_ROUND_BREAKS 0)"; cat build/dw2_bot.log; exit 1; }
 echo "dw2_bot smoke test: a human was paired with a bot and the match resolved straight through, no round breaks"
+
+# --policy-file: the learned packer (core/policy_net.h). A tiny deterministic test blob; the human must meet that ship, not a pool ship.
+gcc $CFLAGS_BASE -O2 -shared -fPIC core/items.c core/combat.c core/round.c core/policy_features.c core/policy_net.c training/d2_native.c $CANNON_SRC \
+    -o build/libdw2.so -lm
+python3 training/make_test_policy.py build/test_policy.bin
+EXPECT_PARTS=$(python3 -c "import sys; sys.path.insert(0, 'training'); import d2_native as N; print(len(N.policy_pack(open('build/test_policy.bin','rb').read()).parts))")
+./build/dw2_server --port "$DW2_TEST_PORT4" --human-wait-ms 0 --no-auth --fast-forward --pack-ms 6000 --tick-ms 20 > build/dw2_server_policy.log 2>&1 &
+DW2_SRV4_PID=$!
+trap 'kill "$DW2_SRV4_PID" "${DW2_BOT_PID:-}" 2>/dev/null || true' EXIT
+for _ in $(seq 1 50); do ss -ltn 2>/dev/null | grep -q ":$DW2_TEST_PORT4 " && break; sleep 0.1; done
+./build/dw2_bot --port "$DW2_TEST_PORT4" --count 1 --policy-file build/test_policy.bin > build/dw2_bot_policy.log 2>&1 &
+DW2_BOT_PID=$!
+sleep 1
+./build/dw2_test_client --port "$DW2_TEST_PORT4" --name HumanVsPolicy --timeout-ms 30000 --place 0,0,0,0 > build/dw2_human_vs_policy.log
+kill "$DW2_BOT_PID" "$DW2_SRV4_PID" 2>/dev/null || true; trap - EXIT
+grep -q "policy build/test_policy.bin loaded: $EXPECT_PARTS parts" build/dw2_bot_policy.log || { echo "policy bot FAILED to load the blob"; cat build/dw2_bot_policy.log; exit 1; }
+grep -q "^OPP_SHIP n=$EXPECT_PARTS\$" build/dw2_human_vs_policy.log || { echo "policy bot FAILED: the human did not meet the policy's $EXPECT_PARTS-part ship"; cat build/dw2_human_vs_policy.log; exit 1; }
+grep -q "^MATCH_END" build/dw2_human_vs_policy.log || { echo "policy bot FAILED: no MATCH_END"; exit 1; }
+echo "dw2_bot --policy-file: the human met the policy's $EXPECT_PARTS-part ship and the match resolved"
 
 echo "== D2: cannon programming -- HOLD branch, live dw2_ship_tick integration (ASan+UBSan) =="
 # Standalone from test_core_loop: only one compiled LO decision program can be linked into a given
@@ -191,8 +210,6 @@ gcc $CFLAGS_BASE -g -fsanitize=address,undefined -fno-sanitize-recover=all \
 ./build/dw2_cannon_demo
 
 echo "== D2: training pipeline -- libdw2.so (hand-written policy features) + league/env tests against the real server =="
-gcc $CFLAGS_BASE -O2 -shared -fPIC core/items.c core/combat.c core/round.c core/policy_features.c training/d2_native.c $CANNON_SRC \
-    -o build/libdw2.so -lm
 (cd training && python3 -m unittest discover -p "test_*.py")
 
 if [[ "$ARGS" == *" --windows "* ]]; then

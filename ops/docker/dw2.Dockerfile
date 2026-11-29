@@ -9,7 +9,8 @@ RUN gcc -std=c99 -Wall -Wextra -Werror -Icore -Iapps/server -DPARENA_NO_GRAPHICS
     core/cannon.c core/parena_runtime.c cannon/cannon_decision_gen.c \
     apps/server/main.c \
     -o /src/dw2_server -lpthread -lm
-RUN gcc -std=c99 -Wall -Wextra -Werror -Icore -O2 apps/bot/main.c core/protocol.c -o /src/dw2_bot -lm
+RUN gcc -std=c99 -Wall -Wextra -Werror -Icore -DPARENA_NO_GRAPHICS -O2 \
+    apps/bot/main.c core/protocol.c core/items.c core/combat.c core/round.c core/policy_features.c core/policy_net.c core/cannon.c core/parena_runtime.c cannon/cannon_decision_gen.c -o /src/dw2_bot -lm
 
 FROM debian:12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
