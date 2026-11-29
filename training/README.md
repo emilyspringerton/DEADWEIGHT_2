@@ -9,6 +9,7 @@ packer. One step is one PLACE (item x anchor row x anchor col x rotation) or REA
 | `d2_native.c` / `d2_native.py` | `build/libdw2.so` + its ctypes binding: a local mirror ship, features, mask, the bot pool's 24 ships, an offline duel |
 | `d2_wire.py` | the `core/protocol.h` codec |
 | `d2_env.py` | gymnasium env: a real TCP client of `dw2_server --fast-forward`, so a trained policy is a drop-in bot |
+| `d2_export.py` / `../core/policy_net.{h,c}` | MaskablePPO actor -> BPMW weights blob, and the C forward pass + greedy packer `dw2_bot --policy-file` runs |
 | `d2_train.py` | 3-role PFSP league (MAIN / MAIN_EXPLOITER / LEAGUE_EXPLOITER), MaskablePPO, one fast-forward server per role, `--dry-run` |
 | `rl_league.py` | copied unchanged from DEADWEIGHT (PFSP, Elo, snapshots) |
 | `rl_registry.py` | IDUNA checkpoint registry client, `GAME="d2"`, agent `D2-RL`; `LocalRegistry` when no IDUNA is given |
@@ -85,6 +86,24 @@ baseline. A generation is about 3 x 4096 parts placed (roughly 400 matches); `--
 Only one trainer should push to the registry at a time (two leagues would interleave generations); stop `d2-train` before
 training somewhere else against the same registry, or run that one without `--registry-url`.
 
+## Picking the live opponent (NOCK)
+
+`https://okemily.com/admin/nock/#d2-ai-opponents` lists every checkpoint the league pushed: role, generation, **Elo** (sort by Elo for
+the league table), whether it carries weights, where it trained. **Set as opponent** makes it IDUNA's active d2 checkpoint, and from
+then on the live bots pack with it:
+
+1. `d2_train.py` saves each role's actor as a BPMW v1 blob (`d2_export.py`) and pushes it as the checkpoint's `weights_file`.
+2. On the games box, `d2-policy-sync.timer` (`ops/policy-sync`) polls `GET /api/v1/game-checkpoints/d2/active` every minute. When the
+   active checkpoint changes, it downloads `/<id>/weights?compress=none` to `/srv/games/d2/policy/active.bin`, swapping the file in
+   atomically.
+3. `dw2_bot --policy-file /srv/games/d2/policy/active.bin` (WOTAN `ops/games/systemd/d2-bots.service`) re-reads the file on its next
+   match and packs with `core/policy_net.c`. That is the same greedy pack as `d2_train.offline_pack`, on the same `dw2_features`
+   with the same reference ship; `test_d2_export.py` checks that C and torch pack identical ships. With no active checkpoint, or no
+   file, the bots go back to the pool ships.
+
+Check it is live: `journalctl -u d2-policy-sync -o cat | tail` ("live bots now pack with checkpoint N") and `journalctl -u d2-bots -o
+cat | grep policy` ("policy ... loaded: P parts, C credits, W t").
+
 ## Gaps the first live run found (2026-11-29)
 
 - **No d2 registry.** IDUNA's `d2` game had no `CheckpointsWritePerm` / `CheckpointBlobDir`, so uploads could not work. Fixed in
@@ -94,6 +113,3 @@ training somewhere else against the same registry, or run that one without `--re
   `DEADWEIGHT/training/rl_registry.py` still has the bug.
 - **DEADWEIGHT's registry is empty.** Its README says six smoke checkpoints were pushed in September, but
   `GET /api/v1/game-checkpoints/deadweight` returns `[]` on the current box. The registry data did not survive the move to Vultr.
-- **The runway to a live bot.** The C bot does not run a learned policy yet. The next step is DEADWEIGHT's next step: export MAIN's MLP to
-  a C-runnable weights blob (BPMW, `bot_brain` precedent) fed by `dw2_features`. The features already live in `core/`, so the bot
-  computes exactly what the policy was trained on.
