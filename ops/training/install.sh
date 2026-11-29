@@ -12,7 +12,7 @@ CS="core/cannon.c core/parena_runtime.c cannon/cannon_decision_gen.c"
 mkdir -p build
 gcc $CF -O2 -Iapps/server core/items.c core/combat.c core/round.c core/protocol.c core/http.c core/iduna.c apps/server/main.c $CS \
     -o build/dw2_server -lpthread -lm
-gcc $CF -O2 -shared -fPIC core/items.c core/combat.c core/round.c core/policy_features.c training/d2_native.c $CS -o build/libdw2.so -lm
+gcc $CF -O2 -shared -fPIC core/items.c core/combat.c core/round.c core/policy_features.c core/policy_net.c training/d2_native.c $CS -o build/libdw2.so -lm
 command -v python3 >/dev/null
 dpkg -s python3-venv >/dev/null 2>&1 || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv; }
 [ -x "$R/venv/bin/python" ] || python3 -m venv "$R/venv"
