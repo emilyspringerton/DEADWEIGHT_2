@@ -44,7 +44,7 @@ _procs = []
 
 
 def spawn_server(binary, port):
-    p = subprocess.Popen([binary, "--fast-forward", "--no-auth", "--human-wait-ms", "0", "--pack-ms", "300000", "--port", str(port)],
+    p = subprocess.Popen([binary, "--fast-forward", "--no-auth", "--bind", "127.0.0.1", "--human-wait-ms", "0", "--pack-ms", "300000", "--port", str(port)],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     _procs.append(p)
     time.sleep(0.3)

@@ -1,0 +1,22 @@
+[Unit]
+Description=D2 training league (3-role MaskablePPO, fast-forward dw2_server on 127.0.0.1:7980-7982, checkpoints to IDUNA game-checkpoints/d2)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/srv/d2-train/src/training
+EnvironmentFile=-/srv/d2-train/env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/srv/d2-train/venv/bin/python d2_train.py --generations 1000 --timesteps 4096 --save-freq 5 --base-port 7980 \
+    --league-dir /srv/d2-train/league --registry-url https://okemily.com --source-location vultr-games --resume-from-registry
+# the live game servers on this box come first
+Nice=19
+CPUSchedulingPolicy=batch
+IOSchedulingClass=idle
+CPUQuota=250%
+MemoryMax=4G
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target
