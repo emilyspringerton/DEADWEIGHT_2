@@ -55,6 +55,36 @@ A role's checkpoint (`.zip`, about 3.3 MB) goes to `POST /api/v1/game-checkpoint
 (`GET /api/v1/game-checkpoints/d2`, `/<id>/download`) are public. `--resume-from-registry` warm-starts each role from its newest
 checkpoint there.
 
+## Running on the games box
+
+The standing league runs on the Vultr `games` box (play.okemily.com, 4 vCPU / 8 GB, shared with the live game servers) as the
+systemd service `d2-train` (`ops/training/d2-train.service`):
+
+- code `/srv/d2-train/src` (a `git archive` of this repo), venv `/srv/d2-train/venv`, league + local checkpoints `/srv/d2-train/league`
+- three fast-forward `dw2_server`s on `127.0.0.1:7980-7982` (localhost only; the live server on :7800 is untouched)
+- `Nice=19`, batch/idle scheduling, `CPUQuota=250%`, `MemoryMax=4G`: the live servers always win the CPU
+- every 5 generations all three roles go to `https://okemily.com/api/v1/game-checkpoints/d2`; on restart it resumes from there
+
+```bash
+# update the code / restart (from a checkout of this repo)
+git archive HEAD | ssh root@play.okemily.com 'rm -rf /srv/d2-train/src && mkdir -p /srv/d2-train/src && tar -x -C /srv/d2-train/src'
+ssh root@play.okemily.com 'bash /srv/d2-train/src/ops/training/install.sh'   # builds, venv, 57 tests, (re)starts the service
+
+# watch it
+ssh root@play.okemily.com 'journalctl -u d2-train -f -o cat | grep -E "^gen|resume|FAIL"'
+curl -s -A d2-check https://okemily.com/api/v1/game-checkpoints/d2 | python3 -m json.tool | head
+
+# stop / start
+ssh root@play.okemily.com 'systemctl stop d2-train'    # or start / restart
+```
+
+What to read in the log: `gen N <role> vs <opponent>: W/M wins` is the training matches; `gen N MAIN packs ...: vs heuristic X` is
+MAIN's ship scored offline against the 12 heuristic builds (both seats). That second number has to climb past 0.5 to beat the
+baseline. A generation is about 3 x 4096 parts placed (roughly 400 matches); `--timesteps` and `--generations` are in the unit file.
+
+Only one trainer should push to the registry at a time (two leagues would interleave generations); stop `d2-train` before
+training somewhere else against the same registry, or run that one without `--registry-url`.
+
 ## Gaps the first live run found (2026-11-29)
 
 - **No d2 registry.** IDUNA's `d2` game had no `CheckpointsWritePerm` / `CheckpointBlobDir`, so uploads could not work. Fixed in
